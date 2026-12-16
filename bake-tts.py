@@ -315,20 +315,25 @@ def synth(key: str, region: str, voice_name: str, text: str) -> bytes:
     return r.content
 
 
-def synth_with_retry(key, region, voice_name, text, max_retries=3):
-    """Retry transient 5xx / 429 with exponential backoff."""
+def synth_with_retry(key, region, voice_name, text, max_retries=4):
+    """Retry transient failures with exponential backoff: HTTP 5xx / 429,
+    and network-level errors (read/connect timeouts, dropped connections),
+    which requests raises as its own exceptions rather than RuntimeError."""
     import time
     last_err = None
     for attempt in range(max_retries):
         try:
             return synth(key, region, voice_name, text)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            last_err = e
         except RuntimeError as e:
             msg = str(e)
-            if "HTTP 5" in msg or "HTTP 429" in msg:
-                last_err = e
-                time.sleep(2 ** attempt)
-                continue
-            raise
+            if not ("HTTP 5" in msg or "HTTP 429" in msg):
+                raise
+            last_err = e
+        if attempt < max_retries - 1:
+            print(f"        retry {attempt + 1}/{max_retries - 1} after: {last_err}", file=sys.stderr)
+            time.sleep(2 ** (attempt + 1))
     raise last_err
 
 
